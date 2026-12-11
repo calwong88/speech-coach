@@ -1,12 +1,17 @@
 import pytest
 
-from speech_coach.oidc import LoginRejected, check_identity, load_oidc_config
+from speech_coach.oidc import (
+    REQUIRED_ACR,
+    LoginRejected,
+    check_identity,
+    load_oidc_config,
+)
 
 ENV = {
-    "OKTA_ISSUER": "https://example.okta.com",
+    "OKTA_ISSUER": "https://example.okta.com/",
     "OKTA_CLIENT_ID": "client_id",
     "OKTA_CLIENT_SECRET": "client_secret",
-    "ALLOWED_EMAIL": "Me@Example.com",
+    "ALLOWED_SUBJECT": "00u123",
     "PUBLIC_URL": "https://pc.example.ts.net/",
     "SESSION_SECRET": "x" * 43,
 }
@@ -38,38 +43,51 @@ def test_short_session_secret_is_rejected() -> None:
         load_oidc_config(ENV | {"SESSION_SECRET": "too-short"})
 
 
-def test_config_normalises_urls_and_email() -> None:
+def test_config_normalises_urls() -> None:
     config = load_oidc_config(ENV)
     assert config.redirect_uri == "https://pc.example.ts.net/auth"
     assert config.metadata_url == "https://example.okta.com/.well-known/openid-configuration"
-    assert config.allowed_email == "me@example.com"
+    assert config.allowed_subject == "00u123"
 
 
 def test_allowed_user_with_mfa_gets_in() -> None:
-    assert check_identity(GOOD_CLAIMS, "me@example.com")["email"] == "me@example.com"
+    assert check_identity(GOOD_CLAIMS, "00u123", REQUIRED_ACR)["sub"] == "00u123"
 
 
-def test_email_comparison_ignores_case() -> None:
-    assert check_identity(GOOD_CLAIMS | {"email": "ME@Example.com"}, "me@example.com")
+def test_unverified_email_does_not_matter_when_matching_on_subject() -> None:
+    assert check_identity(GOOD_CLAIMS | {"email_verified": False}, "00u123", REQUIRED_ACR)
 
 
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"email": "someone@example.com"}, "not allowed"),
-        ({"email": ""}, "not allowed"),
-        ({"email_verified": False}, "not verified"),
+        ({"sub": "00uSOMEONEELSE"}, "not allowed"),
+        ({"sub": ""}, "not allowed"),
         ({"amr": ["pwd"]}, "multi-factor"),
-        ({"sub": ""}, "subject"),
+        ({"amr": "not-mfa"}, "multi-factor"),
+        ({"amr": ["pop"]}, "multi-factor"),
+        ({"amr": ["pop"], "acr": "urn:okta:loa:1fa:any"}, "multi-factor"),
     ],
 )
 def test_rejected_sign_ins(change: dict, reason: str) -> None:
     with pytest.raises(LoginRejected, match=reason):
-        check_identity(GOOD_CLAIMS | change, "me@example.com")
+        check_identity(GOOD_CLAIMS | change, "00u123", REQUIRED_ACR)
 
 
 def test_missing_amr_claim_fails_closed() -> None:
     claims = {key: value for key, value in GOOD_CLAIMS.items() if key != "amr"}
     with pytest.raises(LoginRejected, match="multi-factor"):
-        check_identity(claims, "me@example.com")
+        check_identity(claims, "00u123", REQUIRED_ACR)
+
+
+def test_one_multi_factor_authenticator_passes_via_acr() -> None:
+    # A passkey or FastPass unlocked by biometrics: amr says only "pop", acr confirms 2FA
+    claims = GOOD_CLAIMS | {"amr": ["pop"], "acr": REQUIRED_ACR}
+    assert check_identity(claims, "00u123", REQUIRED_ACR)
+
+
+def test_empty_required_acr_never_matches() -> None:
+    claims = GOOD_CLAIMS | {"amr": ["pop"], "acr": ""}
+    with pytest.raises(LoginRejected, match="multi-factor"):
+        check_identity(claims, "00u123", "")
 

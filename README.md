@@ -91,8 +91,9 @@ microphone ─► recorder ─► transcriber ─► cleanup ─► metrics ─�
 | `progress.py` | Progress over time from every history version; leaves out records that break the pause invariant |
 | `report.py` | Turns results into display text for both interfaces |
 | `auth.py` | Salted scrypt password hashing and constant-time login checks |
+| `oidc.py` | Okta (OIDC) settings and the identity check after sign-in: allowed user and MFA; no network, so it's fully unit-tested |
 | `cli.py` | The terminal practice loop; connects the modules and displays results, with no logic of its own |
-| `web.py` | The browser app: Practice and Progress tabs, behind a login |
+| `web.py` | The browser app: Practice and Progress tabs, behind an Okta sign-in or a password |
 
 ## Design decisions
 
@@ -128,6 +129,7 @@ Each decision below was tested, not assumed. The experiments behind them are in 
 16. **Versioned history.** Each session is one line of JSON in `data/history.jsonl`, with a `schema_version` and the coach's `prompt_version`, so sessions recorded under different rules can always be told apart.
 17. **Phone access without exposing the app.** The app listens only on this computer (`127.0.0.1`). Tailscale Serve forwards to it over HTTPS within a private network of my own devices (browsers only allow the microphone on secure pages), so nothing is reachable from the internet or the local Wi-Fi. It uses `tailscale serve`, never `funnel`, which would publish it to the internet.
 18. **A real login, not just a password check.** One user; the password is stored only as a salted scrypt hash in `.env` and compared in constant time; username and password are always both checked; and the app refuses to start without a login configured (fail closed). Together with Tailscale, that's two independent layers of access control.
+19. **Single sign-on with MFA, checked by the app as well as by Okta.** When Okta is configured, the browser app signs in with OpenID Connect (Authorization Code flow with PKCE) and the password login is not used. Authlib verifies the ID token; the app then decides who may use it. It matches on `sub`, Okta's permanent user ID, rather than email, which can change. It also requires proof of multi-factor sign-in in the token itself: `mfa` in `amr`, or the two-factor `acr` level the app asked for (a passkey unlocked by biometrics may report only `pop` in `amr`). Every sign-in asks for both factors again (`prompt=login`), even if an Okta session is still open. A half-filled Okta setup stops the app from starting instead of falling back to the weaker password login, and sessions expire after 8 hours.
 
 ## Setup
 
@@ -169,6 +171,23 @@ python -c "from getpass import getpass; from speech_coach.auth import hash_passw
 
 Add the result to `.env` as `SPEECH_COACH_PASSWORD_HASH=...`, along with `SPEECH_COACH_USER=yourname`. For phone access, install [Tailscale](https://tailscale.com) on the computer and your phone, run `python -m speech_coach.web`, and in a second terminal run `tailscale serve 7860`. Open the address it prints on your phone.
 
+**5. Optional: sign in with Okta (OIDC) instead of a password.** In an Okta developer account, create an app integration: **OIDC**, **Web Application**, Authorization Code grant, with PKCE required. Set its sign-in redirect URI to your Tailscale address followed by `/auth` (for example `https://your-pc.your-tailnet.ts.net/auth`), and assign it only to yourself. Your Okta sign-on policy must require two factors. Then add all six settings to `.env`:
+
+```text
+OKTA_ISSUER=https://your-okta-domain/oauth2/default
+OKTA_CLIENT_ID=...
+OKTA_CLIENT_SECRET=...
+ALLOWED_SUBJECT=00u...
+PUBLIC_URL=https://your-pc.your-tailnet.ts.net
+SESSION_SECRET=...
+```
+
+- `ALLOWED_SUBJECT` is your Okta user ID (it starts with `00u`). It's shown in the Okta admin console on your user's page. A refused sign-in also prints it in the terminal.
+- `SESSION_SECRET` signs the session cookie and must be at least 32 characters. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+- `OKTA_ISSUER` and `PUBLIC_URL` must start with `https://`.
+
+Set all six or none: if only some are set, the app refuses to start. With Okta configured, run `python -m speech_coach.web` and `tailscale serve 7860` as above, and open `PUBLIC_URL`. **Sign out** ends the app's session; the next sign-in asks for both factors again.
+
 **Notes:**
 - **GPU memory:** check with `ollama ps` that the coach runs at `100% GPU`. With `--think`, the speech model and qwen3:14b together use about 15 GB; if the coach spills onto the CPU, lower `NUM_CTX` in `coach.py`.
 - **RTX 50-series (Blackwell):** the speech model runs in `float16`; `int8` can crash on this architecture. On Windows, `transcriber.py` adds the pip-installed CUDA libraries to the DLL search path automatically.
@@ -203,6 +222,7 @@ The tests run in a few seconds, with no GPU, model or network needed. They inclu
 - **A retry test:** a failing first answer proves the retry tells the model exactly what was wrong.
 - **A data test:** the question bank file is validated like code.
 - **A login test:** salted hashes differ for the same password, wrong users or passwords are rejected, and a malformed stored hash fails closed.
+- **A single sign-on test:** a half-filled or non-HTTPS Okta setup is refused, a different user is rejected, and a sign-in without proof of two factors fails closed, including when the `amr` claim is missing.
 
 The AI coach itself is evaluated with experiments in `experiments/`, not unit tests, because a language model's output isn't deterministic enough to assert on. Everything deterministic around it is unit-tested.
 

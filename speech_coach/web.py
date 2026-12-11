@@ -1,11 +1,14 @@
-"""Practise in the browser. Run: python -m speech_coach.web, then use http://localhost:7860"""
+"""Practise in the browser. Run: python -m speech_coach.web, then use PUBLIC_URL"""
+
 import os
 import shutil
 import threading
 from dataclasses import asdict, fields
+from typing import TYPE_CHECKING
 
 import gradio as gr
 import pandas as pd
+import uvicorn
 from dotenv import load_dotenv
 
 from speech_coach.auth import make_checker
@@ -13,6 +16,14 @@ from speech_coach.cli import parse_args
 from speech_coach.coach import Coach, CoachError
 from speech_coach.compare import comparison_table
 from speech_coach.history import load_history
+from speech_coach.oidc import (
+    FORCE_REAUTH,
+    REQUIRED_ACR,
+    LoginRejected,
+    OidcConfig,
+    check_identity,
+    load_oidc_config,
+)
 from speech_coach.practice import (
     RECORDINGS,
     analyze_attempt,
@@ -25,10 +36,14 @@ from speech_coach.questions import DEFAULT_QUESTION, load_questions, resolve
 from speech_coach.report import format_feedback, format_scorecard
 from speech_coach.transcriber import Transcriber
 
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
 BANK = load_questions()
 CATEGORIES = ["any", *sorted({q.category for q in BANK})]
 LOCAL = "Local (private)"
 CLAUDE = "Claude API (name and employer redacted)"
+SESSION_MAX_AGE_S = 8 * 60 * 60  # sign in again after 8 hours
 
 
 def load_coaches(args) -> dict[str, Coach]:
@@ -38,13 +53,19 @@ def load_coaches(args) -> dict[str, Coach]:
         from speech_coach.api_coach import (
             ApiCoach,  # load the API SDK only if it can be used
         )
+
         coaches[CLAUDE] = ApiCoach()
     except (ImportError, CoachError) as error:
         print(f"(Claude coach not available: {error})")
     return coaches
 
 
-def build_app(transcriber: Transcriber, coaches: dict[str, Coach], default_coach: str) -> gr.Blocks:
+def build_app(
+    transcriber: Transcriber,
+    coaches: dict[str, Coach],
+    default_coach: str,
+    logout_url: str | None = None,
+) -> gr.Blocks:
     def random_question(category: str) -> str:
         return resolve("r" if category == "any" else f"r {category}", BANK).text
 
@@ -75,32 +96,45 @@ def build_app(transcriber: Transcriber, coaches: dict[str, Coach], default_coach
             f"Question ({question.category}): {question.text}\n\n{notes}"
             + format_scorecard(a.annotated, a.metrics, a.pauses, question.target_s)
         )
-        waiting = f"{coach_label} is reviewing your answer..." if attempt.coachable else ""
+        waiting = (
+            f"{coach_label} is reviewing your answer..." if attempt.coachable else ""
+        )
         yield scorecard, waiting, previous, previous_question
 
         # Steps 2 and 3: coach, then save.
         shown = len(attempt.notes)
         coach_attempt(attempt, coach)
         save_attempt(attempt, coach)
-        parts = [f"Coach: {coach_label}"] + [f"({note})" for note in attempt.notes[shown:]]
+        parts = [f"Coach: {coach_label}"] + [
+            f"({note})" for note in attempt.notes[shown:]
+        ]
         if attempt.feedback:
             parts.append(format_feedback(attempt.feedback, attempt.problems))
         stats = attempt.stats
         if stats and previous:
-            parts.append("=== Compared with your last attempt ===\n" + comparison_table(previous, stats))
+            parts.append(
+                "=== Compared with your last attempt ===\n"
+                + comparison_table(previous, stats)
+            )
         parts.append("(Saved to your history.)")
         yield scorecard, "\n\n".join(parts), stats or previous, question.text
 
     with gr.Blocks(title="Speech Coach", analytics_enabled=False) as app:
         gr.Markdown("# Speech Coach")
+        if logout_url:
+            gr.Button("Sign out", link=logout_url, size="sm")
 
         with gr.Tab("Practice"):
             with gr.Row():
                 category = gr.Dropdown(CATEGORIES, value="any", label="Category")
                 random_button = gr.Button("Random question")
-            question_box = gr.Textbox(DEFAULT_QUESTION, label="Question (pick one, or type your own)")
+            question_box = gr.Textbox(
+                DEFAULT_QUESTION, label="Question (pick one, or type your own)"
+            )
             coach_choice = gr.Radio(list(coaches), value=default_coach, label="Coach")
-            audio = gr.Audio(sources=["microphone"], type="filepath", label="Your answer")
+            audio = gr.Audio(
+                sources=["microphone"], type="filepath", label="Your answer"
+            )
             submit = gr.Button("Get feedback", variant="primary")
             scorecard_box = gr.Textbox(label="Scorecard", lines=16)
             coach_box = gr.Textbox(label="Coach", lines=14)
@@ -110,45 +144,172 @@ def build_app(transcriber: Transcriber, coaches: dict[str, Coach], default_coach
             random_button.click(random_question, inputs=category, outputs=question_box)
             submit.click(
                 review,
-                inputs=[audio, question_box, coach_choice, previous_stats, previous_question],
+                inputs=[
+                    audio,
+                    question_box,
+                    coach_choice,
+                    previous_stats,
+                    previous_question,
+                ],
                 outputs=[scorecard_box, coach_box, previous_stats, previous_question],
             )
 
         with gr.Tab("Progress"):
             with gr.Row():
-                progress_category = gr.Dropdown(CATEGORIES, value="any", label="Category")
+                progress_category = gr.Dropdown(
+                    CATEGORIES, value="any", label="Category"
+                )
                 refresh_button = gr.Button("Refresh")
             summary_box = gr.Textbox(label="Your progress", lines=6)
-            fillers_plot = gr.LinePlot(x="when", y="fillers_per_minute", title="Fillers per minute")
-            pausing_plot = gr.LinePlot(x="when", y="pause_pct", title="Time pausing (%)")
-            long_plot = gr.LinePlot(x="when", y="long_pauses", title="Long pauses (2 s or more)")
+            fillers_plot = gr.LinePlot(
+                x="when", y="fillers_per_minute", title="Fillers per minute"
+            )
+            pausing_plot = gr.LinePlot(
+                x="when", y="pause_pct", title="Time pausing (%)"
+            )
+            long_plot = gr.LinePlot(
+                x="when", y="long_pauses", title="Long pauses (2 s or more)"
+            )
 
             progress_outputs = [summary_box, fillers_plot, pausing_plot, long_plot]
-            refresh_button.click(show_progress, inputs=progress_category, outputs=progress_outputs)
-            progress_category.change(show_progress, inputs=progress_category, outputs=progress_outputs)
+            refresh_button.click(
+                show_progress, inputs=progress_category, outputs=progress_outputs
+            )
+            progress_category.change(
+                show_progress, inputs=progress_category, outputs=progress_outputs
+            )
 
         app.load(show_progress, inputs=progress_category, outputs=progress_outputs)
     return app
 
 
+def build_oidc_server(blocks: gr.Blocks, config: OidcConfig) -> "FastAPI":
+    """Wrap the Gradio app in routes that sign in through Okta (OIDC, Authorization Code + PKCE)."""
+    from authlib.integrations.starlette_client import (  # load only when OIDC is used
+        OAuth,
+        OAuthError,
+    )
+    from fastapi import FastAPI, Request
+    from starlette.middleware.sessions import SessionMiddleware
+    from starlette.responses import HTMLResponse, RedirectResponse
+
+    server = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    server.add_middleware(
+        SessionMiddleware,
+        secret_key=config.session_secret,
+        max_age=SESSION_MAX_AGE_S,
+        same_site="lax",
+        https_only=True,
+    )
+    oauth = OAuth()
+    oauth.register(
+        "okta",
+        client_id=config.client_id,
+        client_secret=config.client_secret,
+        server_metadata_url=config.metadata_url,
+        client_kwargs={
+            "scope": "openid profile email",
+            "code_challenge_method": "S256",
+        },
+    )
+
+    def current_user(request: Request) -> str | None:
+        user = request.session.get("user")
+        if not user:
+            return None
+        return user["email"] or user["sub"]
+
+    @server.get("/")
+    def home(request: Request):
+        return RedirectResponse("/app/" if current_user(request) else "/login")
+
+    @server.get("/login")
+    async def login(request: Request):
+        request.session.clear()  # every sign-in starts from a clean session
+        return await oauth.okta.authorize_redirect(
+            request,
+            config.redirect_uri,
+            acr_values=REQUIRED_ACR,
+            prompt=FORCE_REAUTH,  # both factors every time, even with an Okta session
+        )
+
+    def refuse(request: Request, reason: str):
+        print(f"(Sign-in refused: {reason})")
+        request.session.clear()
+        return HTMLResponse(
+            "Sign-in failed. <a href='/login'>Try again</a>.", status_code=403
+        )
+
+    @server.get("/auth")
+    async def auth(request: Request):
+        try:
+            token = await oauth.okta.authorize_access_token(request)
+        except OAuthError as error:
+            return refuse(request, f"Okta sign-in error: {error}")
+        claims = token.get("userinfo")
+        if not claims:
+            return refuse(request, "Okta's response contained no ID token")
+        try:
+            user = check_identity(claims, config.allowed_subject, REQUIRED_ACR)
+        except LoginRejected as error:
+            return refuse(
+                request,
+                f"{error} (sub={claims.get('sub')}, amr={claims.get('amr')}, acr={claims.get('acr')})",
+            )
+        print(
+            f"(Signed in: {user['email'] or user['sub']}; amr={claims.get('amr')}, acr={claims.get('acr')})"
+        )
+        request.session.clear()  # drop the sign-in state; keep only who you are
+        request.session["user"] = user
+        return RedirectResponse("/app/")
+
+    @server.get("/logout/")
+    def logout(request: Request):
+        request.session.clear()
+        return HTMLResponse("Signed out. <a href='/login'>Sign in again</a>.")
+
+    return gr.mount_gradio_app(
+        server, blocks, path="/app", auth_dependency=current_user
+    )
+
+
 def main() -> None:
     args = parse_args()
-    load_dotenv()
+    load_dotenv(
+        # .env is the single source of truth, not whatever the terminal inherited
+        override=True
+    )
+    try:
+        oidc = load_oidc_config(os.environ)
+    except ValueError as error:
+        raise SystemExit(f"Login misconfigured: {error}") from None
     username = os.environ.get("SPEECH_COACH_USER")
     password_hash = os.environ.get("SPEECH_COACH_PASSWORD_HASH")
-    if not (username and password_hash):
-        raise SystemExit("Login not configured: set SPEECH_COACH_USER and SPEECH_COACH_PASSWORD_HASH in .env")
+    if not oidc and not (username and password_hash):
+        raise SystemExit(
+            "No login configured: set up Okta (OIDC) or a password in .env"
+        )
 
     print("Loading speech model...")
     transcriber = Transcriber()
     coaches = load_coaches(args)
     default = CLAUDE if args.coach == "api" and CLAUDE in coaches else LOCAL
     threading.Thread(target=coaches[LOCAL].warm_up, daemon=True).start()
-    build_app(transcriber, coaches, default).launch(
-        server_name="127.0.0.1",  # only this computer; Tailscale forwards to it (Part B)
-        auth=make_checker(username, password_hash),
-        inbrowser=True,
-    )
+
+    if oidc:
+        blocks = build_app(transcriber, coaches, default, logout_url="/logout/")
+        print(
+            f"Sign-in: Okta. Open {oidc.public_url} (with 'tailscale serve 7860' running)"
+        )
+        uvicorn.run(build_oidc_server(blocks, oidc), host="127.0.0.1", port=7860)
+    else:
+        blocks = build_app(transcriber, coaches, default)
+        print("Sign-in: password. (Okta not configured)")
+        blocks.launch(
+            server_name="127.0.0.1",
+            auth=make_checker(username, password_hash),
+            inbrowser=True,
+        )
 
 
 if __name__ == "__main__":
