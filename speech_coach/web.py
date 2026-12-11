@@ -23,6 +23,7 @@ from speech_coach.oidc import (
     OidcConfig,
     check_identity,
     load_oidc_config,
+    session_identity,
 )
 from speech_coach.practice import (
     RECORDINGS,
@@ -194,6 +195,18 @@ def build_oidc_server(blocks: gr.Blocks, config: OidcConfig) -> "FastAPI":
     from starlette.responses import HTMLResponse, RedirectResponse
 
     server = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    def current_user(request: Request) -> str | None:
+        return session_identity(request.session.get("user"), config.allowed_subject)
+
+    @server.middleware("http")
+    async def send_signed_out_visitors_to_login(request: Request, call_next):
+        # Page loads only: Gradio's own API calls should still get a plain 401.
+        if request.url.path in ("/app", "/app/") and current_user(request) is None:
+            return RedirectResponse("/login")
+        return await call_next(request)
+
+    # Added last so it runs first: the session must be loaded before the check above reads it.
     server.add_middleware(
         SessionMiddleware,
         secret_key=config.session_secret,
@@ -201,6 +214,7 @@ def build_oidc_server(blocks: gr.Blocks, config: OidcConfig) -> "FastAPI":
         same_site="lax",
         https_only=True,
     )
+
     oauth = OAuth()
     oauth.register(
         "okta",
@@ -212,12 +226,6 @@ def build_oidc_server(blocks: gr.Blocks, config: OidcConfig) -> "FastAPI":
             "code_challenge_method": "S256",
         },
     )
-
-    def current_user(request: Request) -> str | None:
-        user = request.session.get("user")
-        if not user:
-            return None
-        return user["email"] or user["sub"]
 
     @server.get("/")
     def home(request: Request):

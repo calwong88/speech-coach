@@ -88,3 +88,11 @@ def check_identity(claims: Mapping, allowed_subject: str, required_acr: str) -> 
     email = str(claims.get("email", ""))
     return {"sub": sub, "email": email, "name": str(claims.get("name", email or sub))}
 
+
+def session_identity(session_user: Mapping | None, allowed_subject: str) -> str | None:
+    """Who is signed in, re-checked on every request, so changing the allowlist
+    ends existing sessions immediately instead of when the cookie expires."""
+    if not session_user or session_user.get("sub") != allowed_subject:
+        return None
+    return session_user.get("email") or session_user["sub"]
+
