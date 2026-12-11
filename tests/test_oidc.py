@@ -5,6 +5,7 @@ from speech_coach.oidc import (
     LoginRejected,
     check_identity,
     load_oidc_config,
+    session_identity,
 )
 
 ENV = {
@@ -91,3 +92,15 @@ def test_empty_required_acr_never_matches() -> None:
     with pytest.raises(LoginRejected, match="multi-factor"):
         check_identity(claims, "00u123", "")
 
+
+def test_no_session_means_not_signed_in() -> None:
+    assert session_identity(None, "00u123") is None
+
+
+def test_allowed_session_is_recognised() -> None:
+    assert session_identity({"sub": "00u123", "email": "me@example.com"}, "00u123") == "me@example.com"
+
+
+def test_session_ends_when_user_is_no_longer_allowed() -> None:
+    # Signed in earlier, then removed from ALLOWED_SUBJECT: refused on the next request
+    assert session_identity({"sub": "00u123", "email": "me@example.com"}, "00uOTHER") is None
