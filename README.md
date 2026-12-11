@@ -8,6 +8,15 @@ By default, everything runs on your own computer and your voice never leaves you
 
 Being an introvert, I wanted a private way to practise speaking (interview answers, explaining technical ideas, everyday conversation) and get honest, measurable feedback instead of guessing how I sounded. Eventually, I want to communicate naturally and effectively. Building it myself was also a way to learn Python, local AI models and test-driven design. My end goal is a fully interactive avatar I can have conversations with, one that evaluates how I communicate so I can keep improving the way I speak.
 
+## Identity and access highlights
+
+- **Single sign-on with Okta** (OIDC, Authorization Code + PKCE), configured in my own developer tenant
+- **Phishing-resistant MFA**, requested by the app (`acr_values`) and verified in the ID token (`amr`/`acr`), including passwordless passkey sign-in
+- **Authentication separate from authorization:** Okta proves who you are; the app decides who's allowed, by permanent user ID
+- **Revocation takes effect immediately:** the allowlist is checked on every request, not only at sign-in
+- **Defense in depth:** private network (Tailscale), assignment in Okta, a default-deny sign-in policy, and the app's own checks
+- **Every access decision is tested,** including the refusals
+
 ## What a practice session looks like
 
 ```text
@@ -127,9 +136,16 @@ Each decision below was tested, not assumed. The experiments behind them are in 
 14. **Local by default, cloud only when asked.** Recordings and history live in `data/`, which is excluded from Git. The Claude coach runs only when chosen: with `--coach api` in the terminal, or per answer in the browser, where the selected coach is always visible and the feedback says which one wrote it. If no API key is configured, or the SDK can't load, the Claude option isn't offered (fail closed).
 15. **Personal details are redacted before anything leaves the machine, and a test proves it.** Name and employer are replaced with placeholders, after vocabulary corrections have fixed known mishearings. A spy coach records everything that would be sent to the API and asserts that neither appears, including in retries. The API key lives in a git-ignored `.env`, with one key per device so each can be revoked separately.
 16. **Versioned history.** Each session is one line of JSON in `data/history.jsonl`, with a `schema_version` and the coach's `prompt_version`, so sessions recorded under different rules can always be told apart.
+
+### Access control
+
 17. **Phone access without exposing the app.** The app listens only on this computer (`127.0.0.1`). Tailscale Serve forwards to it over HTTPS within a private network of my own devices (browsers only allow the microphone on secure pages), so nothing is reachable from the internet or the local Wi-Fi. It uses `tailscale serve`, never `funnel`, which would publish it to the internet.
 18. **A real login, not just a password check.** One user; the password is stored only as a salted scrypt hash in `.env` and compared in constant time; username and password are always both checked; and the app refuses to start without a login configured (fail closed). Together with Tailscale, that's two independent layers of access control.
-19. **Single sign-on with MFA, checked by the app as well as by Okta.** When Okta is configured, the browser app signs in with OpenID Connect (Authorization Code flow with PKCE) and the password login is not used. Authlib verifies the ID token; the app then decides who may use it. It matches on `sub`, Okta's permanent user ID, rather than email, which can change. It also requires proof of multi-factor sign-in in the token itself: `mfa` in `amr`, or the two-factor `acr` level the app asked for (a passkey unlocked by biometrics may report only `pop` in `amr`). Every sign-in asks for both factors again (`prompt=login`), even if an Okta session is still open. A half-filled Okta setup stops the app from starting instead of falling back to the weaker password login, and sessions expire after 8 hours.
+19. **Single sign-on, with identity and MFA checked by the app as well as by Okta.** When Okta is configured, the browser app signs in with OpenID Connect (Authorization Code flow with PKCE) and the password login is not used. Authlib verifies the ID token (signature, issuer, audience, expiry, nonce); the app then decides who may use it. It matches on `sub`, Okta's permanent user ID, rather than email, which can change or be unverified. It asks Okta for two-factor assurance on every sign-in (`acr_values=urn:okta:loa:2fa:any`) and verifies it in the token: `mfa` in `amr` (separate factors, such as password plus passkey), or the requested two-factor `acr` (one authenticator that is multi-factor by itself, such as a passkey unlocked by a fingerprint, which Okta reports as only `pop` in `amr`). A possession factor alone is refused. Testing on a real phone found this case: checking `amr` for `mfa` alone wrongly refused passwordless biometric sign-in.
+20. **Authorization is re-checked on every request, so revoking access is immediate.** While testing, removing my user from the allowlist didn't end my open session: the check only ran at sign-in, and the session cookie stayed valid for 8 hours. Now every request compares the session's `sub` with the allowlist, so a revoked user is refused on their next click. It's the same reason offboarding ends active sessions, not just access.
+21. **Two sessions, kept deliberately separate.** The app's session is a signed, HTTPS-only, `SameSite=Lax` cookie that holds only `sub`, email and name (no tokens), lasts 8 hours, and is started fresh at sign-in to prevent session fixation. Okta's session is separate. Signing out ends the app session; because every sign-in sends `prompt=login`, Okta asks for factors again even when its own session is still active.
+22. **The Okta tenant is configured for least privilege and default deny.** Authorization Code grant only (no implicit flow, no refresh tokens), exact HTTPS redirect URIs (no wildcards, no `localhost` placeholders), access by explicit assignment with self-service requests disabled, and an app sign-in policy requiring two factor types with phishing resistance and user interaction, re-checked hourly, ending in a catch-all rule that denies everything else.
+23. **Login configuration fails closed.** A partly configured Okta setup stops the app instead of falling back to the password login; issuer and public URL must be HTTPS; the session key must be long enough. Settings come only from `.env` (`override=True`): during testing, the terminal already held a stale, corrupted copy of a setting, which would otherwise have taken precedence, and the startup check caught it. The browser only ever sees "Sign-in failed"; the reason, with `sub`, `amr` and `acr` but never a token, goes to the terminal.
 
 ## Setup
 
@@ -163,7 +179,7 @@ ANTHROPIC_API_KEY=your-key-here
 
 Then confirm Git ignores it: `git check-ignore -v .env` should print the matching `.gitignore` rule.
 
-**4. Optional: practise in the browser and from your phone.** The web app requires a login. Create one (the password is typed hidden and never stored):
+**4. Optional: practise in the browser and from your phone.** The web app requires a login: a password (this step) or Okta single sign-on (step 5). To use a password, create one (it's typed hidden and never stored):
 
 ```powershell
 python -c "from getpass import getpass; from speech_coach.auth import hash_password; print(hash_password(getpass('New password: ')))"
@@ -171,10 +187,10 @@ python -c "from getpass import getpass; from speech_coach.auth import hash_passw
 
 Add the result to `.env` as `SPEECH_COACH_PASSWORD_HASH=...`, along with `SPEECH_COACH_USER=yourname`. For phone access, install [Tailscale](https://tailscale.com) on the computer and your phone, run `python -m speech_coach.web`, and in a second terminal run `tailscale serve 7860`. Open the address it prints on your phone.
 
-**5. Optional: sign in with Okta (OIDC) instead of a password.** In an Okta developer account, create an app integration: **OIDC**, **Web Application**, Authorization Code grant, with PKCE required. Set its sign-in redirect URI to your Tailscale address followed by `/auth` (for example `https://your-pc.your-tailnet.ts.net/auth`), and assign it only to yourself. Your Okta sign-on policy must require two factors. Then add all six settings to `.env`:
+**5. Optional: sign in with Okta (OIDC) instead of a password.** In an Okta developer account, create an app integration: **OIDC**, **Web Application**, Authorization Code grant only (no refresh token), with PKCE required. Set its sign-in redirect URI to your Tailscale address followed by `/auth` (for example `https://your-pc.your-tailnet.ts.net/auth`), and assign it only to yourself. Attach an app sign-in policy that requires two factor types (this project also requires phishing resistance), ending in a catch-all rule that denies access. Then add all six settings to `.env`:
 
 ```text
-OKTA_ISSUER=https://your-okta-domain/oauth2/default
+OKTA_ISSUER=https://your-okta-domain
 OKTA_CLIENT_ID=...
 OKTA_CLIENT_SECRET=...
 ALLOWED_SUBJECT=00u...
@@ -184,7 +200,7 @@ SESSION_SECRET=...
 
 - `ALLOWED_SUBJECT` is your Okta user ID (it starts with `00u`). It's shown in the Okta admin console on your user's page. A refused sign-in also prints it in the terminal.
 - `SESSION_SECRET` signs the session cookie and must be at least 32 characters. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
-- `OKTA_ISSUER` and `PUBLIC_URL` must start with `https://`.
+- `OKTA_ISSUER` must be exactly the `issuer` value shown at `https://your-okta-domain/.well-known/openid-configuration` (Okta's org authorization server, which the app uses). Both it and `PUBLIC_URL` must start with `https://`.
 
 Set all six or none: if only some are set, the app refuses to start. With Okta configured, run `python -m speech_coach.web` and `tailscale serve 7860` as above, and open `PUBLIC_URL`. **Sign out** ends the app's session; the next sign-in asks for both factors again.
 
@@ -222,7 +238,7 @@ The tests run in a few seconds, with no GPU, model or network needed. They inclu
 - **A retry test:** a failing first answer proves the retry tells the model exactly what was wrong.
 - **A data test:** the question bank file is validated like code.
 - **A login test:** salted hashes differ for the same password, wrong users or passwords are rejected, and a malformed stored hash fails closed.
-- **A single sign-on test:** a half-filled or non-HTTPS Okta setup is refused, a different user is rejected, and a sign-in without proof of two factors fails closed, including when the `amr` claim is missing.
+- **Single sign-on tests:** a partial or non-HTTPS Okta configuration is refused; the wrong user, a possession factor alone, a one-factor `acr`, and a missing or malformed `amr` are all refused; a passkey with the requested two-factor `acr` is accepted; and a session is refused as soon as its user is removed from the allowlist.
 
 The AI coach itself is evaluated with experiments in `experiments/`, not unit tests, because a language model's output isn't deterministic enough to assert on. Everything deterministic around it is unit-tested.
 
@@ -250,6 +266,9 @@ speech-coach/
 - **Small comparisons:** the model comparison used five sessions per run. The ranking held across two runs, but it is a guide, not a benchmark.
 - **`--think`** is slower, and on long reasoning it can still run out of room. When that happens, the session is still scored and saved.
 - **Phone practice needs the computer on,** with the web app and `tailscale serve` running, because all processing happens on its GPU.
+- **Signing out ends the app session, not the Okta session.** The next sign-in still requires your factors again (`prompt=login`), but a full single logout through Okta's logout endpoint isn't implemented.
+- **Okta sign-in needs internet access.** The password login exists only for machines where Okta isn't configured; the two are never active at the same time.
+- **Single user by design.** The allowlist holds one Okta user ID. Supporting more people would mean a group-based check (for example, an Okta group claim) rather than a list of IDs.
 - **Platform:** tested only on Windows with an NVIDIA GPU.
 
 ## Roadmap
@@ -260,8 +279,10 @@ speech-coach/
 - [ ] **More coach candidates:** test gpt-oss:20b as a local coach in the blind comparison (low reasoning effort; check it fits in GPU memory alongside the speech model), and add the OpenAI API as a second opt-in cloud coach, with redaction moved into a shared base class so every cloud coach redacts automatically
 - [ ] **Technical accuracy for "explain" answers:** a prompt rule for the explain category asking the coach to flag technically inaccurate statements, tested in the blind comparison; until then, use `--coach api` for technical questions
 - [x] **Phase 3, web app:** browser practice and progress charts, usable from a phone over Tailscale, behind a login
-- [ ] **Phase 3d, single sign-on:** OIDC login with an Okta developer tenant, with MFA
+- [x] **Phase 3d, single sign-on:** OIDC login with an Okta developer tenant, with phishing-resistant MFA verified in the token and access re-checked on every request
 - [ ] **Phase 4, habit system:** daily practice prompts as phone notifications, streaks
+- [ ] **Question-asking drills:** the app gives a statement (for example, "I just moved teams at work") and you record a follow-up question. Rule-based checks score it: open or closed, two questions at once, and whether you reused a word from what was said (a simple sign you were listening). An interview mode practises "Do you have any questions for us?", with feedback on whether your question is specific to the role or generic.
+- [ ] **Listening and paraphrase drills:** the app plays a short clip with local text-to-speech (Piper or pyttsx3), you summarise it out loud, and your summary is compared with key points written in advance, so the scoring stays deterministic rather than relying on an AI's judgment. Fully local, reusing the record → transcribe → feedback pipeline.
 - [ ] **Phase 5, conversation mode:** a spoken AI conversation partner with follow-up questions, working toward an interactive avatar
 - [ ] **Phase 6, languages:** multilingual practice with per-language fillers and read-aloud drills
 
@@ -273,5 +294,8 @@ speech-coach/
 - [Claude](https://platform.claude.com/docs) by Anthropic: the optional cloud coach, via the official Python SDK.
 - [Gradio](https://www.gradio.app): the browser interface.
 - [Tailscale](https://tailscale.com): private HTTPS access from my own devices.
+- [Okta](https://developer.okta.com): the identity provider for single sign-on and MFA, using a free developer tenant.
+- [Authlib](https://authlib.org): the OpenID Connect client that verifies Okta's ID tokens.
 - [pydantic](https://docs.pydantic.dev): validation of the coach's responses.
 - This project's own code is released under the MIT Licence (see [`LICENSE`](LICENSE)).
+ 
