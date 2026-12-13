@@ -4,6 +4,7 @@ import os
 import shutil
 import threading
 from dataclasses import asdict, fields
+from datetime import date
 from typing import TYPE_CHECKING
 
 import gradio as gr
@@ -15,6 +16,7 @@ from speech_coach.auth import make_checker
 from speech_coach.cli import parse_args
 from speech_coach.coach import Coach, CoachError
 from speech_coach.compare import comparison_table
+from speech_coach.habits import practice_days, streak_summary
 from speech_coach.history import load_history
 from speech_coach.oidc import (
     FORCE_REAUTH,
@@ -71,10 +73,12 @@ def build_app(
         return resolve("r" if category == "any" else f"r {category}", BANK).text
 
     def show_progress(category: str):
-        points = session_points(load_history(), None if category == "any" else category)
+        records = load_history()  # read the file once, use it twice
+        points = session_points(records, None if category == "any" else category)
         columns = [f.name for f in fields(SessionPoint)]
         table = pd.DataFrame([asdict(p) for p in points], columns=columns)
-        return trend_summary(points), table, table, table
+        summary = streak_summary(practice_days(records), date.today()) + "\n\n" + trend_summary(points)
+        return summary, table, table, table
 
     def review(audio_path, question_text, coach_label, previous, previous_question):
         if not audio_path:
@@ -161,7 +165,7 @@ def build_app(
                     CATEGORIES, value="any", label="Category"
                 )
                 refresh_button = gr.Button("Refresh")
-            summary_box = gr.Textbox(label="Your progress", lines=6)
+            summary_box = gr.Textbox(label="Your progress", lines=8)
             fillers_plot = gr.LinePlot(
                 x="when", y="fillers_per_minute", title="Fillers per minute"
             )

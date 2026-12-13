@@ -103,6 +103,8 @@ microphone ─► recorder ─► transcriber ─► cleanup ─► metrics ─�
 | `oidc.py` | Okta (OIDC) settings and the identity check after sign-in: allowed user and MFA; no network, so it's fully unit-tested |
 | `cli.py` | The terminal practice loop; connects the modules and displays results, with no logic of its own |
 | `web.py` | The browser app: Practice and Progress tabs, behind an Okta sign-in or a password |
+| `habits.py` | Practice days, streak, the daily reminder rules and topic validation; pure and fully tested |
+| `remind.py` | Sends the daily reminder through ntfy, unless you've already practised today |
 
 ## Design decisions
 
@@ -146,6 +148,12 @@ Each decision below was tested, not assumed. The experiments behind them are in 
 21. **Two sessions, kept deliberately separate.** The app's session is a signed, HTTPS-only, `SameSite=Lax` cookie that holds only `sub`, email and name (no tokens), lasts 8 hours, and is started fresh at sign-in to prevent session fixation. Okta's session is separate. Signing out ends the app session; because every sign-in sends `prompt=login`, Okta asks for factors again even when its own session is still active.
 22. **The Okta tenant is configured for least privilege and default deny.** Authorization Code grant only (no implicit flow, no refresh tokens), exact HTTPS redirect URIs (no wildcards, no `localhost` placeholders), access by explicit assignment with self-service requests disabled, and an app sign-in policy requiring two factor types with phishing resistance and user interaction, re-checked hourly, ending in a catch-all rule that denies everything else.
 23. **Login configuration fails closed.** A partly configured Okta setup stops the app instead of falling back to the password login; issuer and public URL must be HTTPS; the session key must be long enough. Settings come only from `.env` (`override=True`): during testing, the terminal already held a stale, corrupted copy of a setting, which would otherwise have taken precedence, and the startup check caught it. The browser only ever sees "Sign-in failed"; the reason, with `sub`, `amr` and `acr` but never a token, goes to the terminal.
+
+### Habits
+
+24. **A reminder only when it's needed.** A scheduled task runs daily at 7 pm and checks the history first: if you've already practised today, nothing is sent. Missed runs (the PC was asleep) catch up when it wakes, but not after 10 pm. The streak counts consecutive days with a real answer, and only breaks once a whole day passes without one.
+25. **The notification channel is treated as untrusted.** ntfy has no accounts: the topic name works as the password, so it's a long random value kept in `.env`, and the app refuses short ones. The notification carries only today's question and the streak: no name, transcripts, scores or app address.
+26. **Habit logic never reads the clock.** Every function takes "today" as an argument, so the streak and reminder rules are tested against fixed calendars, and tests don't change their answers from one day to the next.
 
 ## Setup
 
@@ -204,12 +212,27 @@ SESSION_SECRET=...
 
 Set all six or none: if only some are set, the app refuses to start. With Okta configured, run `python -m speech_coach.web` and `tailscale serve 7860` as above, and open `PUBLIC_URL`. **Sign out** ends the app's session; the next sign-in asks for both factors again.
 
+**6. Optional: a daily practice reminder on your phone.** Install the [ntfy](https://ntfy.sh) app and subscribe to a random topic:
+
+```powershell
+python -c "import secrets; print('speech-' + secrets.token_urlsafe(24))"
+```
+
+Add it to `.env` as `NTFY_TOPIC=...`, test with `python -m speech_coach.remind --force`, then schedule it:
+
+```powershell
+schtasks /Create /TN "Speech Coach reminder" /TR "C:\path\to\speech-coach\remind.cmd" /SC DAILY /ST 19:00
+```
+
+In Task Scheduler, tick **Run task as soon as possible after a scheduled start is missed**. Each run is logged to `data\reminder.log`. On Android, set ntfy's battery usage to **Unrestricted** so notifications aren't delayed.
+
 **Notes:**
-- **GPU memory:** check with `ollama ps` that the coach runs at `100% GPU`. With `--think`, the speech model and qwen3:14b together use about 15 GB; if the coach spills onto the CPU, lower `NUM_CTX` in `coach.py`.
-- **RTX 50-series (Blackwell):** the speech model runs in `float16`; `int8` can crash on this architecture. On Windows, `transcriber.py` adds the pip-installed CUDA libraries to the DLL search path automatically.
-- **No audio recorded?** Check that the right microphone is the Windows default input, that desktop apps are allowed microphone access (Settings → Privacy & security → Microphone), and that no other app is holding the microphone. `python -m sounddevice` lists devices; the default input is marked `>`.
-- **Windows Smart App Control** can block some compiled packages, such as a helper used by the Anthropic SDK. The local coach still works, and the API test skips itself where the SDK can't load.
-- **Least privilege:** none of these commands need an administrator terminal.
+-**GPU memory:** check with `ollama ps` that the coach runs at `100% GPU`. With `--think`, the speech model and
+qwen3:14b together use about 15 GB; if the coach spills onto the CPU, lower `NUM_CTX` in `coach.py`.
+-**RTX 50-series (Blackwell):** the speech model runs in `float16`; `int8` can crash on this architecture. On Windows, `transcriber.py` adds the pip-installed CUDA libraries to the DLL search path automatically.
+-**No audio recorded?** Check that the right microphone is the Windows default input, that desktop apps are allowed microphone access (Settings → Privacy & security → Microphone), and that no other app is holding the microphone. `python -m sounddevice` lists devices; the default input is marked `>`.
+-**Windows Smart App Control** can block some compiled packages, such as a helper used by the Anthropic SDK. The local coach still works, and the API test skips itself where the SDK can't load.
+-**Least privilege:** none of these commands need an administrator terminal.
 
 ## Usage
 
@@ -239,6 +262,7 @@ The tests run in a few seconds, with no GPU, model or network needed. They inclu
 - **A data test:** the question bank file is validated like code.
 - **A login test:** salted hashes differ for the same password, wrong users or passwords are rejected, and a malformed stored hash fails closed.
 - **Single sign-on tests:** a partial or non-HTTPS Okta configuration is refused; the wrong user, a possession factor alone, a one-factor `acr`, and a missing or malformed `amr` are all refused; a passkey with the requested two-factor `acr` is accepted; and a session is refused as soon as its user is removed from the allowlist.
+- **Habit tests:** practice days ignore microphone tests and count each day once; the streak survives until the day is over and breaks after a missed day; no reminder once you've practised; no late-night catch-up; and short or unsafe ntfy topics are refused.
 
 The AI coach itself is evaluated with experiments in `experiments/`, not unit tests, because a language model's output isn't deterministic enough to assert on. Everything deterministic around it is unit-tested.
 
@@ -270,6 +294,8 @@ speech-coach/
 - **Okta sign-in needs internet access.** The password login exists only for machines where Okta isn't configured; the two are never active at the same time.
 - **Single user by design.** The allowlist holds one Okta user ID. Supporting more people would mean a group-based check (for example, an Okta group claim) rather than a list of IDs.
 - **Platform:** tested only on Windows with an NVIDIA GPU.
+- **Reminders need the PC on (or waking) that evening,** because the history lives there. If it stays off all day, no reminder is sent.
+- **ntfy.sh is a third party.** It sees each notification's text (a practice question and a streak), and anyone who learned the topic name could read them. Keep the topic secret; replace it if it's ever exposed.
 
 ## Roadmap
 
@@ -280,7 +306,7 @@ speech-coach/
 - [ ] **Technical accuracy for "explain" answers:** a prompt rule for the explain category asking the coach to flag technically inaccurate statements, tested in the blind comparison; until then, use `--coach api` for technical questions
 - [x] **Phase 3, web app:** browser practice and progress charts, usable from a phone over Tailscale, behind a login
 - [x] **Phase 3d, single sign-on:** OIDC login with an Okta developer tenant, with phishing-resistant MFA verified in the token and access re-checked on every request
-- [ ] **Phase 4, habit system:** daily practice prompts as phone notifications, streaks
+- [x] **Phase 4, habit system:** a daily reminder on the phone, sent only on days you haven't practised, and a streak on the Progress tab
 - [ ] **Question-asking drills:** the app gives a statement (for example, "I just moved teams at work") and you record a follow-up question. Rule-based checks score it: open or closed, two questions at once, and whether you reused a word from what was said (a simple sign you were listening). An interview mode practises "Do you have any questions for us?", with feedback on whether your question is specific to the role or generic.
 - [ ] **Listening and paraphrase drills:** the app plays a short clip with local text-to-speech (Piper or pyttsx3), you summarise it out loud, and your summary is compared with key points written in advance, so the scoring stays deterministic rather than relying on an AI's judgment. Fully local, reusing the record → transcribe → feedback pipeline.
 - [ ] **Phase 5, conversation mode:** a spoken AI conversation partner with follow-up questions, working toward an interactive avatar

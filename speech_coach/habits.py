@@ -10,6 +10,7 @@ from speech_coach.metrics import MIN_WORDS_FOR_COACHING
 
 # ntfy topics are effectively passwords: long, and only URL-safe characters.
 TOPIC_PATTERN = re.compile(r"[A-Za-z0-9_-]{20,64}")
+LATEST_REMINDER_HOUR = 22  # a reminder caught up after a missed run is pointless late at night
 
 
 @dataclass(frozen=True)
@@ -56,4 +57,20 @@ def reminder(days: set[date], today: date, question: str, category: str) -> Remi
 def valid_topic(topic: str) -> bool:
     """A long, URL-safe topic name. The code can't judge randomness, but it can refuse short ones."""
     return TOPIC_PATTERN.fullmatch(topic) is not None
+
+
+def too_late(now: datetime) -> bool:
+    """Don't send reminders late at night, for example when a missed 7 pm run catches up at 1 a.m."""
+    return now.hour >= LATEST_REMINDER_HOUR
+
+
+def streak_summary(days: set[date], today: date) -> str:
+    """One line for the Progress tab."""
+    streak = current_streak(days, today)
+    if streak == 0:
+        return "Practice streak: none yet. One answer today starts it."
+    unit = "day" if streak == 1 else "days"
+    if today in days:
+        return f"Practice streak: {streak} {unit}, including today."
+    return f"Practice streak: {streak} {unit}. Practise today to keep it going."
 

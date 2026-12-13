@@ -1,8 +1,8 @@
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
-from speech_coach.habits import current_streak, practice_days, reminder, valid_topic
+from speech_coach.habits import current_streak, practice_days, reminder, valid_topic, too_late, streak_summary
 
 TODAY = date(2026, 12, 11)
 
@@ -67,3 +67,21 @@ def test_reminder_without_a_streak_invites_a_fresh_start() -> None:
 )
 def test_topic_must_be_long_and_url_safe(topic: str, ok: bool) -> None:
     assert valid_topic(topic) is ok
+
+
+def test_reminders_stop_late_in_the_evening() -> None:
+    assert too_late(datetime(2026, 12, 11, 22, 30))
+    assert not too_late(datetime(2026, 12, 11, 19, 0))
+
+
+def test_streak_summary_counts_today_once_practised() -> None:
+    assert streak_summary(days(10, 11), TODAY) == "Practice streak: 2 days, including today."
+
+
+def test_streak_summary_warns_when_today_is_still_open() -> None:
+    assert "Practise today" in streak_summary(days(10), TODAY)
+
+
+def test_streak_summary_with_no_streak() -> None:
+    assert "none yet" in streak_summary(set(), TODAY)
+

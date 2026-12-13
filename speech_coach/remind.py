@@ -7,11 +7,11 @@
 import argparse
 import os
 import urllib.request
-from datetime import date
+from datetime import datetime
 
 from dotenv import load_dotenv
 
-from speech_coach.habits import Reminder, practice_days, reminder, valid_topic
+from speech_coach.habits import Reminder, practice_days, reminder, too_late, valid_topic
 from speech_coach.history import load_history
 from speech_coach.questions import load_questions, resolve
 
@@ -40,7 +40,11 @@ def main() -> None:
     if not valid_topic(topic):
         raise SystemExit("NTFY_TOPIC is missing or too short: set a random 20-64 character topic in .env")
 
-    today = date.today()
+    now = datetime.now()
+    if too_late(now) and not args.force:
+        print(f"{now:%y-%m-%d %H:%M}: too late in the day for a reminder, so skipped.")
+        return
+    today = now.date()
     days = practice_days(load_history())
     if args.force:
         days.discard(today)  # pretend you haven't practised yet; the streak stays accurate
