@@ -1,5 +1,5 @@
 # Practice questions by category. target_s = [min, max] answer length in seconds.
-# Leave target_s out for castegories with no target. Add questions freely.
+# Leave target_s out for categories with no target. Add questions freely.
 
 [categories.opener]
 target_s = [60, 90]
@@ -9,8 +9,17 @@ questions = [
     "Why are you looking to leave your current role?",
     "Walk me through your résumé.",
     "Where do you see yourself in three years?",
+    "How does your banking background help you in an identity and access role?",
+    "You don't have a computer science degree. How have you built your technical skills?",
+    "What are your greatest strengths?",
+    "What's a weakness you're working on, and what are you doing about it?",
+    "What are you looking for in your next role?",
+    "Why should we hire you for this role?",
+    "What kind of team and manager do you work best with?",
 ]
 
+# Answer from your own experience, but keep it general: no client names,
+# account details or anything confidential from work.
 [categories.behavioural]
 target_s = [90, 120]
 questions = [
@@ -20,6 +29,14 @@ questions = [
     "Tell me about a time you had to learn something technical quickly.",
     "Tell me about a mistake you made and what you learned from it.",
     "Describe a time you explained something complex to a non-technical person.",
+    "Tell me about a time you had to say no to a request because it broke a policy.",
+    "Tell me about a time you improved a process or made a task faster or safer.",
+    "Describe a time you had several urgent tasks at once. How did you decide what came first?",
+    "Tell me about a time you received critical feedback. What did you do with it?",
+    "Tell me about a time you worked with an audit, a control or a compliance requirement.",
+    "Tell me about a time you handled a frustrated customer or colleague.",
+    "Tell me about a time something went wrong and you had to fix it quickly.",
+    "Describe a time you took on something outside your job description.",
 ]
 
 [categories.explain]
@@ -33,6 +50,22 @@ questions = [
     "What is role-based access control?",
     "What is an access review, and why do companies do them?",
     "Why do SOX controls care about who has access to what?",
+    "What is segregation of duties? Give an example.",
+    "What is privilege creep, and how do you prevent it?",
+    "What is an orphaned account, and why is it a risk?",
+    "What is privileged access management, and why do admin accounts need extra control?",
+    "What is just-in-time access?",
+    "What is a service account, and why is it hard to manage?",
+    "What is the difference between role-based and attribute-based access control?",
+    "What is identity governance and administration?",
+    "What is SCIM, and what problem does it solve?",
+    "What is the difference between SAML and OpenID Connect?",
+    "What is OAuth 2.0 for, and why isn't it an authentication protocol on its own?",
+    "What is the difference between an ID token and an access token?",
+    "What is a passkey, and why is it harder to phish than a password?",
+    "Why are SMS codes considered a weaker form of MFA?",
+    "What is zero trust, in simple terms?",
+    "What is conditional access?",
 ]
 
 [categories.project]
@@ -40,6 +73,12 @@ target_s = [60, 120]
 questions = [
     "Walk me through your Stale Account Detector. What does it do, and why does it matter?",
     "Tell me about a technical problem you solved in your speech coach app.",
+    "Why did you add Okta single sign-on to a personal practice app?",
+    "How does your speech coach app check MFA, and what did testing on a real phone teach you?",
+    "How do you stop the AI coach in your app from making things up?",
+    "How did you protect personal data in your speech coach app?",
+    "How did you choose which AI model to use as the coach?",
+    "What would you do differently if you started the speech coach app again?",
 ]
 
 [categories.conversation]
@@ -49,4 +88,14 @@ questions = [
     "What's something you've changed your mind about?",
     "Explain how to make a meal you like.",
     "What's a goal you're working on this year, and why?",
+    "What's a place you'd like to visit, and why?",
+    "Describe your ideal day off.",
+    "What's the best advice you've ever been given?",
+    "What's something you learned recently that surprised you?",
+    "If you could master one skill overnight, what would it be?",
+    "Describe your neighbourhood to someone visiting for the first time.",
+    "What do you do to unwind after a long day?",
+    "Recommend a hobby to a friend, and tell them how to get started.",
+    "What's a small thing that makes your day better?",
+    "Tell me about a memorable trip you've taken.",
 ]

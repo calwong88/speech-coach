@@ -83,3 +83,12 @@ def test_conversation_questions_get_no_career_context() -> None:
 def test_interview_questions_keep_career_context() -> None:
     q = Question("Why IAM?", "custom", None)
     assert coaching_context(q, "targeting IAM roles") == "targeting IAM roles"
+
+
+def test_no_duplicate_questions() -> None:
+    # Two copies of one question would make it come up twice as oten in random practice.
+    texts = [q.text.lower() for q in BANK]
+    duplicates = {t for t in texts if texts.count(t) > 1}
+    assert not duplicates, f"Duplicate questions: {duplicates}"
+
+
