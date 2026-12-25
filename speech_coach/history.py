@@ -1,4 +1,5 @@
 """Practice history: one JSON line per session, appended to data/history.jsonl."""
+import hashlib
 import json
 from dataclasses import asdict
 from datetime import datetime
@@ -48,6 +49,12 @@ def session_record(
             "unverified_fields": sorted({p.field for p in problems}),
         },
     }
+
+
+def file_sha256(path: Path) -> str:
+    """Fingerprint of a file's content: the same recording always gives the same value."""
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def append_session(record: dict, path: Path = HISTORY_FILE) -> None:

@@ -2,7 +2,12 @@ from datetime import datetime
 from pathlib import Path
 
 from speech_coach.coach import PROMPT_VERSION, CoachFeedback, Problem
-from speech_coach.history import append_session, load_history, session_record
+from speech_coach.history import (
+    append_session,
+    file_sha256,
+    load_history,
+    session_record,
+)
 from speech_coach.metrics import SpeechMetrics
 from speech_coach.pauses import Pause
 
@@ -69,3 +74,11 @@ def test_record_carries_both_version() -> None:
     assert record["schema_version"] == 3
     assert record["coach"]["prompt_version"] == PROMPT_VERSION
 
+
+def test_same_recording_gives_the_same_fingerprint(tmp_path: Path) -> None:
+    first, copy, other = tmp_path / "a.wav", tmp_path / "b.wav", tmp_path / "c.wav"
+    first.write_bytes(b"RIFF one answer")
+    copy.write_bytes(b"RIFF one answer")  # same contents, different name
+    other.write_bytes(b"RIFF another answer")
+    assert file_sha256(first) == file_sha256(copy)
+    assert file_sha256(first) != file_sha256(other)

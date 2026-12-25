@@ -5,6 +5,7 @@ import shutil
 import threading
 from dataclasses import asdict, fields
 from datetime import date
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import gradio as gr
@@ -17,7 +18,7 @@ from speech_coach.cli import parse_args
 from speech_coach.coach import Coach, CoachError
 from speech_coach.compare import comparison_table
 from speech_coach.habits import practice_days, streak_summary
-from speech_coach.history import load_history
+from speech_coach.history import file_sha256, load_history
 from speech_coach.oidc import (
     FORCE_REAUTH,
     REQUIRED_ACR,
@@ -80,18 +81,25 @@ def build_app(
         summary = streak_summary(practice_days(records), date.today()) + "\n\n" + trend_summary(points)
         return summary, table, table, table
 
-    def review(audio_path, question_text, coach_label, previous, previous_question):
+    def review(audio_path, question_text, coach_label, previous, previous_question, saved_audio):
         if not audio_path:
-            yield "Record an answer first.", "", previous, previous_question
+            yield "Record an answer first.", "", previous, previous_question, saved_audio
             return
         coach = coaches[coach_label]
         question = resolve(question_text, BANK)
         if question.text != previous_question:
             previous = None  # a new question: nothing to compare against
 
-        RECORDINGS.mkdir(parents=True, exist_ok=True)
-        wav = new_recording_path()
-        shutil.copy(audio_path, wav)  # keep it with your other recordings
+        # The recording stays in the audio box, so pressing the button again would
+        # save the same answer twice. Recognise it by its contents.
+        fingerprint = file_sha256(Path(audio_path))
+        repeat = fingerprint == saved_audio
+        if repeat:
+            wav = Path(audio_path)  # analyze it again, but don't keep a second copy
+        else:
+            RECORDINGS.mkdir(parents=True, exist_ok=True)
+            wav = new_recording_path()
+            shutil.copy(audio_path, wav)  # keep it with your other recordings
 
         # Step 1: the scorecard, shown straight away.
         attempt = analyze_attempt(question, wav, transcriber)
@@ -104,17 +112,22 @@ def build_app(
         waiting = (
             f"{coach_label} is reviewing your answer..." if attempt.coachable else ""
         )
-        yield scorecard, waiting, previous, previous_question
+        yield scorecard, waiting, previous, previous_question, saved_audio
 
-        # Steps 2 and 3: coach, then save.
+        # Step 2: coach. Step 3: save, but only a new recording.
         shown = len(attempt.notes)
         coach_attempt(attempt, coach)
-        save_attempt(attempt, coach)
+        if not repeat:
+            save_attempt(attempt, coach)
         parts = [f"Coach: {coach_label}"] + [
             f"({note})" for note in attempt.notes[shown:]
         ]
         if attempt.feedback:
             parts.append(format_feedback(attempt.feedback, attempt.problems))
+        if repeat:
+            parts.append("(Same recording as last time: feedback only, not saved again.)")
+            yield scorecard, "\n\n".join(parts), previous, previous_question, saved_audio
+            return
         stats = attempt.stats
         if stats and previous:
             parts.append(
@@ -122,7 +135,7 @@ def build_app(
                 + comparison_table(previous, stats)
             )
         parts.append("(Saved to your history.)")
-        yield scorecard, "\n\n".join(parts), stats or previous, question.text
+        yield scorecard, "\n\n".join(parts), stats or previous, question.text, fingerprint
 
     with gr.Blocks(title="Speech Coach", analytics_enabled=False) as app:
         gr.Markdown("# Speech Coach")
@@ -145,6 +158,7 @@ def build_app(
             coach_box = gr.Textbox(label="Coach", lines=14)
             previous_stats = gr.State(None)
             previous_question = gr.State("")
+            saved_audio = gr.State("")  # fingerprint of the last answer saved to history
 
             random_button.click(random_question, inputs=category, outputs=question_box)
             submit.click(
@@ -155,8 +169,9 @@ def build_app(
                     coach_choice,
                     previous_stats,
                     previous_question,
+                    saved_audio,
                 ],
-                outputs=[scorecard_box, coach_box, previous_stats, previous_question],
+                outputs=[scorecard_box, coach_box, previous_stats, previous_question, saved_audio],
             )
 
         with gr.Tab("Progress"):
