@@ -26,13 +26,13 @@ DISCOURSE_MARKERS: list[tuple[str, ...]] = [
 
 @dataclass(frozen=True)
 class SpeechMetrics:
-    duration_s: float                 # first word start -> last word end
+    duration_s: float                 # seconds; from the audio's speech span when available
     word_count: int                   # spoken words, vocal fillers excluded
     words_per_minute: float
     filler_count: int
     fillers_per_minute: float
     filler_breakdown: dict[str, int]  # e.g. {"um": 3, "uh": 2}
-    possible_fillers: dict[str, int]  # e.g. {"like": 1, "you know": 1
+    possible_fillers: dict[str, int]  # e.g. {"like": 1, "you know": 1}
     repetitions: list[str]            # e.g. ["i'm"] for "I'm, I'm"
 
 
@@ -62,11 +62,12 @@ def analyze(words: list[Word], duration_s: float | None = None) -> SpeechMetrics
         repetitions=_repetitions(spoken),
     )
 
+
 def _per_minute(count: int, minutes: float) -> float:
     return round(count / minutes, 1) if minutes > 0 else 0.0
 
 
-def _count_phrases(tokens: list[str], phrases: list[tuple[str, ... ]]) -> Counter[str]:
+def _count_phrases(tokens: list[str], phrases: list[tuple[str, ...]]) -> Counter[str]:
     counts: Counter[str] = Counter()
     for i in range(len(tokens)):
         for phrase in phrases:
@@ -82,7 +83,7 @@ def is_repetition(previous: str, word: str) -> bool:
 
 
 def _repetitions(spoken: list[str]) -> list[str]:
-    # Pair each word with the next one: [a, b, c] -> (a,b), (b, c)
+    # Pair each word with the next one: [a, b, c] -> (a, b), (b, c)
     return [a for a, b in pairwise(spoken) if is_repetition(a, b)]
 
 
