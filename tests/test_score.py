@@ -22,8 +22,8 @@ def test_a_clean_answer_on_target_scores_100() -> None:
 @pytest.mark.parametrize(
     ("changes", "part", "expected"),
     [
-        ({"fillers_per_minute": 3.0}, "fillers", 50),        # halfway from 0 to 6 per minute
-        ({"fillers_per_minute": 9.0}, "fillers", 0),         # beyond the worst never goes negative
+        ({"fillers_per_minute": 3.0}, "fillers", 70),        # 30% of the way from 0 to 10 per minute
+        ({"fillers_per_minute": 12.0}, "fillers", 0),        # beyond the worst never goes negative
         ({"long_pauses": 2}, "long pauses", 50),             # 2 in one minute: halfway to 4
         ({"pause_pct": 45.0}, "pausing", 50),                # halfway from 30% to 60%
         ({"pause_pct": 10.0}, "pausing", 100),               # better than best is still 100
@@ -45,8 +45,8 @@ def test_long_pauses_are_judged_per_minute() -> None:
 
 
 def test_the_total_is_the_average_of_the_parts() -> None:
-    s = score(fillers_per_minute=3.0, pause_pct=45.0)  # parts: 50, 100, 50, 100
-    assert s.total == 75
+    s = score(fillers_per_minute=3.0, pause_pct=45.0)  # parts: 70, 100, 50, 100
+    assert s.total == 80
 
 
 def test_no_target_means_no_length_part() -> None:
@@ -65,4 +65,4 @@ def test_empty_answer_scores_zero() -> None:
 
 def test_format_shows_total_and_every_part() -> None:
     text = format_score(score(fillers_per_minute=3.0))
-    assert text == "Delivery score:   88/100 (fillers 50, long pauses 100, pausing 100, length 100)"
+    assert text == "Delivery score:   92/100 (fillers 70, long pauses 100, pausing 100, length 100)"

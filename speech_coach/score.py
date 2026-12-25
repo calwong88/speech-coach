@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 # Each part scores 100 at "best" or better, 0 at "worst" or beyond, and falls in a
 # straight line between. These are starting points, to be checked agains real sessions.
-FILLERS_PER_MIN = (0.0, 6.0)      # (best, worst)
+FILLERS_PER_MIN = (0.0, 10.0)     # (best, worst)
 LONG_PAUSES_PER_MIN = (0.0, 4.0)  # per minute, so long and short answers are judged fairly
 PAUSE_PCT = (30.0, 60.0)          # share of the answer spent silent
 LENGTH_SLACK = 0.5                # length scores 0 at 50% under the target's minimum or over its maximum
