@@ -9,7 +9,7 @@ from speech_coach.history import append_session, session_record
 from speech_coach.metrics import MIN_WORDS_FOR_COACHING
 from speech_coach.pipeline import Analysis, analyze_recording
 from speech_coach.questions import Question, coaching_context
-from speech_coach.transcriber import Transcriber
+from speech_coach.transcriber import MODEL_NAME, Transcriber
 
 RECORDINGS = Path("data/recordings")
 SPEAKER_CONTEXT = (
@@ -89,4 +89,5 @@ def save_attempt(attempt: Attempt, coach: Coach) -> None:
         problems=attempt.problems,
         think=coach.think,
         model=coach.model,
+        speech_model=MODEL_NAME,
     ))

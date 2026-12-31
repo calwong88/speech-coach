@@ -6,6 +6,8 @@ from speech_coach.history import (
     append_session,
     file_sha256,
     load_history,
+    measurements,
+    remeasured,
     session_record,
 )
 from speech_coach.metrics import SpeechMetrics
@@ -38,6 +40,7 @@ def make_record(**changes) -> dict:
         "problems": [],
         "think": False,
         "model": "qwen3:14b",
+        "speech_model": "speech-model-1",
     }
     return session_record(**(fields | changes))
 
@@ -71,8 +74,9 @@ def test_missing_history_file_is_empty(tmp_path: Path) -> None:
 
 def test_record_carries_both_version() -> None:
     record = make_record()
-    assert record["schema_version"] == 3
+    assert record["schema_version"] == 4
     assert record["coach"]["prompt_version"] == PROMPT_VERSION
+    assert record["speech_model"] == "speech-model-1"
 
 
 def test_same_recording_gives_the_same_fingerprint(tmp_path: Path) -> None:
@@ -82,3 +86,20 @@ def test_same_recording_gives_the_same_fingerprint(tmp_path: Path) -> None:
     other.write_bytes(b"RIFF another answer")
     assert file_sha256(first) == file_sha256(copy)
     assert file_sha256(first) != file_sha256(other)
+
+
+def test_remeasuring_replaces_measurements_and_keeps_the_session() -> None:
+    old = make_record()
+    better = SpeechMetrics(30.0, 55, 110.0, 7, 14.0, {"um": 7}, {}, [])
+    new = remeasured(old, measurements("hello again", better, [], "speech-model-2"))
+    assert new["metrics"]["filler_count"] == 7
+    assert new["transcript"] == "hello again"
+    assert new["speech_model"] == "speech-model-2"
+    for unchanged in ("timestamp", "question", "category", "recording"):
+        assert new[unchanged] == old[unchanged]
+
+
+def test_remeasuring_removes_feedback_on_the_old_transcript() -> None:
+    old = make_record()
+    assert old["coach"] is not None
+    assert remeasured(old, measurements("hello", METRICS, [], "speech-model-2"))["coach"] is None
