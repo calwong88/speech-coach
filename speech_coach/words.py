@@ -3,7 +3,8 @@ import re
 from dataclasses import dataclass
 
 # Matches a filler tag like [UM] or [UH]. The outer ( ) makes re.split keep the tags.
-_FILLER_TAG = re.compile(r"(\[(?:UM|UH)\])")
+_TAG = re.compile(r"(\[[^\[\]]+\])")
+_FILLERS = {"um", "uh"}  # every other tag is a sound, not a word
 
 MAX_PATTERN_WORDS = 3  # longest repeating patter we check for
 MAX_REPEATS = 4        # real speech doesn't repeat a short patter 5+ times in a row
@@ -25,19 +26,16 @@ def split_token(raw:str) -> list[str]:
     ",me."      -> ["me"]
     """
     words: list[str] = []
-    for piece in _FILLER_TAG.split(raw):
-        if _FILLER_TAG.fullmatch(piece):
-            words.append((piece.strip("[]")).lower())  # "[UM]" -> "um"
+    for piece in _TAG.split(raw):
+        if _TAG.fullmatch(piece):
+            tag = piece.strip("[]").lower()  # "[UM]" -> "um"
+            if tag in _FILLERS:
+                words.append(tag)
         else:
             cleaned = piece.strip(" ,.?!")
             if cleaned:
                 words.append(cleaned)
     return words
-
-
-def drop_words_after(words: list[Word], end_s:float) -> list[Word]:
-    """Drop words that start after the audio has gone quiet: the model invested them."""
-    return [w for w in words if w.start < end_s]
 
 
 def drop_loops(words: list[Word]) -> tuple[list[Word], list[Word]]:

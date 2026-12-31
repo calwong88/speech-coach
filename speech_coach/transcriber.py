@@ -1,52 +1,30 @@
 """Speech-to-text: turn a WAV file into a list of timed words."""
-import os
-import sys
 from pathlib import Path
+
+import torch
+from crisperwhisper import CrisperWhisperModel
+from transformers.utils import logging
 
 from speech_coach.words import Word, split_token
 
-MODEL_NAME = "nyrahealth/faster_CrisperWhisper"
-
-
-def _add_cuda_dlls() -> None:
-    """Windows only: make pip's CUDA DLLs findable before faster-whisper loads."""
-    if sys.platform != "win32":
-        return
-    nvidia_dir = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
-    for lib in ("cublas", "cudnn"):
-        dll_dir = str((nvidia_dir / lib / "bin"))
-        os.add_dll_directory(dll_dir)                                   # for Python's own loader
-        os.environ["PATH"] = dll_dir + os.pathsep + os.environ["PATH"]  # for CTranslate2's loader
-
-
-_add_cuda_dlls()
-
-from faster_whisper import WhisperModel  # noqa: E402 (must come after the DLL setup)
+MODEL_NAME = "nyralabs/CrisperWhisper2.0_large"
 
 
 class Transcriber:
     def __init__(self, model_name: str = MODEL_NAME) -> None:
-        self._model = WhisperModel(model_name, device="cuda", compute_type="float16")
+        logging.set_verbosity_error()  # hide the library's developer messages
+        # The faster "ct2" backend is Linux only, so this uses PyTorch.
+        self._model = CrisperWhisperModel(model_name, backend="transformers", device="cuda")
 
-    def transcribe(self, wav: Path, **overrides) -> list[Word]:
-        options = {
-            "language": "en",
-            "word_timestamps": True,
-            "vad_filter": True,
-            "vad_parameters": {"min_silence_duration_ms": 500},
-            "condition_on_previous_text": False,  # prevents repetition loops (see experiments/loop_test.py)
-            **overrides,  # later keys win, so an experiement can change any default
-        }
-        segments, _info = self._model.transcribe(str(wav), **options)
-        words: list[Word] = []
-        for segment in segments:
-            for token in segment.words:
-                # Pieces split from one token share its timestamps (e.g. "um" + "I").
-                for text in split_token(token.word):
-                    words.append(
-                        Word(text=text, start=token.start, end=float(token.end))
-                    )
-        return words
+    def transcribe(self, wav: Path) -> list[Word]:
+        result = self._model.transcribe(wav, language="en", word_timestamps=True)
+        torch.cuda.empty_cache()  # give spare GPU memory back, so the coach model has room
+        # One token can hold several words (e.g. "um" + "I"), which then share its times.
+        return [
+            Word(text, token.start, token.end)
+            for token in result.words
+            for text in split_token(token.word)
+        ]
 
 
 if __name__ == "__main__":

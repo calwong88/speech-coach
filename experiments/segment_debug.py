@@ -6,7 +6,7 @@ Prints numbers only. The full text goes to data/segments_<recording>.txt, to che
 import sys
 from pathlib import Path
 
-from speech_coach.transcriber import Transcriber
+from experiments.transcriber_v1 import Transcriber
 
 RECORDINGS = Path("data/recordings")
 RUNS = [

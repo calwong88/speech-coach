@@ -1,7 +1,7 @@
 """Experiment: can a vocabulary hint fix my terms without losing fillers?"""
 from pathlib import Path
 
-from speech_coach.transcriber import Transcriber
+from experiments.transcriber_v1 import Transcriber
 
 WAV = Path("data/loop_case.wav")
 

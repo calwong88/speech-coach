@@ -5,8 +5,8 @@ Run: python -m experiments.repeat_test <recording name, or the start of one> ...
 import sys
 from pathlib import Path
 
+from experiments.transcriber_v1 import Transcriber
 from speech_coach.metrics import analyze
-from speech_coach.transcriber import Transcriber
 
 RECORDINGS = Path("data/recordings")
 RUNS = 5

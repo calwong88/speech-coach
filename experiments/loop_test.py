@@ -1,7 +1,7 @@
 """Experiment: does turning off previous-text conditioning stop the 'A S A S' loop?"""
 from pathlib import Path
 
-from speech_coach.transcriber import Transcriber
+from experiments.transcriber_v1 import Transcriber
 
 WAV = Path("data/loop_case.wav")
 

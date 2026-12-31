@@ -14,6 +14,9 @@ from speech_coach.words import Word, drop_loops, drop_words_after, split_token
         (",me", ["me"]),
         (",I'm", ["I'm"]),
         ("[UM]", ["um"]),
+        ("[uh],", ["uh"]),       # tags in lower case count too
+        ("[laughter]", []),      # a sound, not a word
+        ("th-", ["th-"]),        # a word you cut off is still something you said
     ],
 )
 def test_split_token(raw: str, expected: list[str]) -> None:
