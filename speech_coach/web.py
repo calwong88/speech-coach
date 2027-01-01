@@ -84,6 +84,8 @@ def build_app(
         points = session_points(records, None if category == "any" else category, TARGETS)
         columns = [f.name for f in fields(SessionPoint)]
         table = pd.DataFrame([asdict(p) for p in points], columns=columns)
+        # Gradio reads times with no time zone as UTC, which would show every session hours early.
+        table["when"] = pd.to_datetime([p.when.astimezone() for p in points], utc=True)
         summary = streak_summary(practice_days(records), date.today()) + "\n\n" + trend_summary(points)
         return summary, table, table, table, table
 
