@@ -50,3 +50,15 @@ def test_trend_needs_at_least_two_sessions() -> None:
 
 def test_records_breaking_the_pause_invariant_are_left_out() -> None:
     assert session_points([record("2026-11-01T00:10:00", pause_s=70.0)]) == []
+
+
+def test_score_uses_the_target_for_the_category() -> None:
+    # 60 s, 5 fillers/min, 1 long pause, 25% pausing: parts are 50, 75 and 100.
+    r = [record("2026-11-01T20:00:00", fpm=5.0)]
+    assert session_points(r)[0].score == 75  # no target known: average of three parts
+    assert session_points(r, targets={"opener": (60, 90)})[0].score == 81  # length adds a 100
+
+
+def test_trend_shows_the_score() -> None:
+    records = [record("2026-11-01T20:00:00", fpm=10.0), record("2026-11-02T20:00:00", fpm=0.0)]
+    assert "58 -> 92 out of 100" in trend_summary(session_points(records))

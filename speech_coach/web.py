@@ -36,7 +36,12 @@ from speech_coach.practice import (
     save_attempt,
 )
 from speech_coach.progress import SessionPoint, session_points, trend_summary
-from speech_coach.questions import DEFAULT_QUESTION, load_questions, resolve
+from speech_coach.questions import (
+    DEFAULT_QUESTION,
+    load_questions,
+    resolve,
+    targets_by_category,
+)
 from speech_coach.report import format_feedback, format_scorecard
 from speech_coach.transcriber import Transcriber
 
@@ -44,6 +49,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
 BANK = load_questions()
+TARGETS = targets_by_category(BANK)
 CATEGORIES = ["any", *sorted({q.category for q in BANK})]
 LOCAL = "Local (private)"
 CLAUDE = "Claude API (name and employer redacted)"
@@ -75,11 +81,11 @@ def build_app(
 
     def show_progress(category: str):
         records = load_history()  # read the file once, use it twice
-        points = session_points(records, None if category == "any" else category)
+        points = session_points(records, None if category == "any" else category, TARGETS)
         columns = [f.name for f in fields(SessionPoint)]
         table = pd.DataFrame([asdict(p) for p in points], columns=columns)
         summary = streak_summary(practice_days(records), date.today()) + "\n\n" + trend_summary(points)
-        return summary, table, table, table
+        return summary, table, table, table, table
 
     def review(audio_path, question_text, coach_label, previous, previous_question, saved_audio):
         if not audio_path:
@@ -180,7 +186,10 @@ def build_app(
                     CATEGORIES, value="any", label="Category"
                 )
                 refresh_button = gr.Button("Refresh")
-            summary_box = gr.Textbox(label="Your progress", lines=8)
+            summary_box = gr.Textbox(label="Your progress", lines=9)
+            score_plot = gr.LinePlot(
+                x="when", y="score", title="Delivery score (0-100)", y_lim=[0, 100]
+            )
             fillers_plot = gr.LinePlot(
                 x="when", y="fillers_per_minute", title="Fillers per minute"
             )
@@ -191,7 +200,7 @@ def build_app(
                 x="when", y="long_pauses", title="Long pauses (2 s or more)"
             )
 
-            progress_outputs = [summary_box, fillers_plot, pausing_plot, long_plot]
+            progress_outputs = [summary_box, score_plot, fillers_plot, pausing_plot, long_plot]
             refresh_button.click(
                 show_progress, inputs=progress_category, outputs=progress_outputs
             )

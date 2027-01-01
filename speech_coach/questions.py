@@ -25,6 +25,10 @@ def load_questions(path: Path = QUESTIONS_FILE) -> list[Question]:
     return bank
 
 
+def targets_by_category(bank: list[Question]) -> dict[str, tuple[int, int] | None]:
+    """History stores a session's category but not its target length, so look it up here."""
+    return {q.category: q.target_s for q in bank}
+
 def find(bank: list[Question], text: str) -> Question | None:
     """The bank question matching this text (ignoring case), or None."""
     wanted = text.strip().lower()

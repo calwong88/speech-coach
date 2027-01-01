@@ -10,6 +10,7 @@ from speech_coach.questions import (
     length_verdict,
     load_questions,
     resolve,
+    targets_by_category,
 )
 
 BANK = load_questions()
@@ -92,3 +93,7 @@ def test_no_duplicate_questions() -> None:
     assert not duplicates, f"Duplicate questions: {duplicates}"
 
 
+def test_targets_by_category() -> None:
+    targets = targets_by_category(BANK)
+    assert targets["explain"] == (45, 60)
+    assert targets["conversation"] is None

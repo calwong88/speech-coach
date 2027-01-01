@@ -1,9 +1,10 @@
 """Turn results into display text. Used by the CLI (printed) and the web app (shown in a page)."""
 from speech_coach.annotate import LEGEND
 from speech_coach.coach import CoachFeedback, Problem
-from speech_coach.metrics import SpeechMetrics, speaking_rate
+from speech_coach.metrics import MIN_WORDS_FOR_COACHING, SpeechMetrics, speaking_rate
 from speech_coach.pauses import LONG_PAUSE_S, MIN_PAUSE_S, Pause
 from speech_coach.questions import length_verdict
+from speech_coach.score import delivery_score, format_score
 
 
 def format_scorecard(
@@ -28,6 +29,15 @@ def format_scorecard(
         f"Repetitions:      {', '.join(m.repetitions) or 'none'}",
         f"Pauses >= {MIN_PAUSE_S} s: {len(pauses)} (long >= {LONG_PAUSE_S:.0f} s: {long_pauses})",
     ]
+    if m.word_count >= MIN_WORDS_FOR_COACHING:  # a microphone test doesn't deserve a score
+        score = delivery_score(
+            duration_s=m.duration_s,
+            fillers_per_minute=m.fillers_per_minute,
+            long_pauses=long_pauses,
+            pause_pct=round(100 * pause_pct, 1),
+            target_s=target_s,
+        )
+        lines.insert(lines.index("=== Scorecard ===") + 1, format_score(score))
     return "\n".join(lines)
 
 

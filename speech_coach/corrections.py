@@ -30,6 +30,7 @@ CORRECTIONS: dict[str, str] = {
     "securiti the i plus": "SecAI+",
     "security the i plus": "SecAI+",
     "aml": "AML",
+    "im": "IAM",  # "I'm" has an apostrophe, so it isn't affected
 }
 
 # Acronyms you say. Their letter-by-letter forms are added automatically: "a m l" -> "AML"
